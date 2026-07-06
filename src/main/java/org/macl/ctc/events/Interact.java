@@ -5,6 +5,7 @@ import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
@@ -77,9 +78,28 @@ public class Interact extends DefaultListener {
         }
     }
 
-
+    @EventHandler
     private void leftClick(PlayerInteractEvent event) {
+        Action a = event.getAction();
+        if (a != Action.LEFT_CLICK_AIR && a != Action.LEFT_CLICK_BLOCK) return;
 
+        Player p = event.getPlayer();
+        ItemStack itm = (event.getHand() == EquipmentSlot.HAND)
+                ? p.getInventory().getItemInMainHand()
+                : p.getInventory().getItemInOffHand();
+
+        // No item? nothing to do
+        if (itm == null || itm.getType() == Material.AIR) return;
+
+        Material m = itm.getType();
+        if (kit.kits.get(p.getUniqueId()) != null) {
+            Kit k = kit.kits.get(p.getUniqueId());
+            if (k instanceof Engineer) {
+                Engineer e = (Engineer) k;
+                if (m == Material.CROSSBOW)
+                    e.reloadFireworks();
+            }
+        }
     }
 
     boolean second = false;
@@ -87,7 +107,11 @@ public class Interact extends DefaultListener {
     private void rightClick(PlayerInteractEvent event) {
         // we only care about right-click actions
         Action a = event.getAction();
+        EquipmentSlot hand = event.getHand();
+
         if (a != Action.RIGHT_CLICK_AIR && a != Action.RIGHT_CLICK_BLOCK) return;
+
+        if (hand == EquipmentSlot.OFF_HAND) return;
 
         Player    p   = event.getPlayer();
         ItemStack itm = (event.getHand() == EquipmentSlot.HAND)
@@ -115,6 +139,13 @@ public class Interact extends DefaultListener {
                     snowball.launch();
                 else if (m == Material.WOODEN_SWORD)
                     snowball.shootSnowball();
+                else if (m == Material.POWDER_SNOW_BUCKET) {
+                    snowball.slam();
+                    event.setCancelled(true);
+                }
+                else if (m == Material.BUCKET) {
+                    event.setCancelled(true);
+                }
             }
             if(k instanceof Grandma) {
                 Grandma g = (Grandma) k;
@@ -129,8 +160,15 @@ public class Interact extends DefaultListener {
             }
             if(k instanceof Spy) {
                 Spy s = (Spy) k;
-                if(m == Material.BLAZE_ROD)
+                if(m == Material.BLAZE_ROD) {
                     s.detonate();
+                } else if (m == Material.IRON_HOE) {
+                    s.swapToShank();
+                    event.setCancelled(true);
+                } else if (s.isHoldingShank()) {
+                    s.swapToDagger();
+                    event.setCancelled(true);
+                }
             }
             if(k instanceof Demolitionist) {
                 Demolitionist d = (Demolitionist) k;
@@ -143,11 +181,19 @@ public class Interact extends DefaultListener {
                         kit.kits.get(p.getUniqueId()).setCooldown("egg", 2, Sound.ENTITY_EXPERIENCE_ORB_PICKUP);
                     }
                 }
+                if (m == Material.STONE_PRESSURE_PLATE) {
+                    if (!p.isSneaking()) {
+                        d.throwMine();
+                        event.setCancelled(true);
+                    }
+                }
             }
             if(k instanceof Builder) {
                 Builder b = (Builder) k;
                 if(m == Material.DIAMOND_SHOVEL)
                     b.openMenu();
+                if (m == Material.SHEARS)
+                    b.useShear();
             }
             if(k instanceof Runner) {
                 Runner r = (Runner) k;
@@ -155,18 +201,30 @@ public class Interact extends DefaultListener {
                     r.blockRun();
                 if(m == Material.CLOCK)
                     r.polarField();
-                if(m == Material.SLIME_BALL)
+                if(m == Material.IRON_INGOT)
                     r.platform();
+                if (m == Material.FEATHER)
+                    r.dash();
             }
             if(k instanceof Tank) {
                 Tank t = (Tank) k;
-                if(m == Material.NETHERITE_SHOVEL)
-                    t.gatling(event.getBlockFace());
+                if(m == Material.NETHERITE_SHOVEL) {
+                    t.gatling();
+                    event.setCancelled(true);
+                }
+                if(m == Material.GOLDEN_SHOVEL) {
+                    t.switchGatlingOff();
+                    event.setCancelled(true);
+                }
+
                 if(m == Material.FLINT)
                     t.exit();
-                if(m == Material.COAL) {
+                if(m == Material.FLINT_AND_STEEL) {
                     t.hellfire();
+                    event.setCancelled(true);
                 }
+
+
             }
             if(k instanceof Fisherman) {
                 Fisherman f = (Fisherman) k;
@@ -174,12 +232,26 @@ public class Interact extends DefaultListener {
                     f.pufferfishBomb();
                 if(m == Material.COD)
                     f.codSniper();
+                if (m == Material.SALMON)
+                    f.salmonrang();
+                if (m == Material.BONE_MEAL)
+                    f.swap();
             }
 
             if(k instanceof Engineer) {
                 Engineer e = (Engineer) k;
-                if(m == Material.IRON_SHOVEL)
-                    e.overload();
+                if(m == Material.SMOOTH_STONE) {
+                    e.destroyTurret();
+                    event.setCancelled(true);
+                }
+                if (m == Material.COBBLESTONE || m == Material.STONE) {
+                    event.setCancelled(true);
+                }
+
+                if (m == Material.IRON_INGOT) {
+                    e.replaceTeleporters();
+                }
+
             }
 
             if(k instanceof Artificer) {

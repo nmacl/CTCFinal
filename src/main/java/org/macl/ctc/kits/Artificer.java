@@ -23,8 +23,10 @@ import java.util.Objects;
 
 public class Artificer extends Kit {
 
-    int voidBombRadius = 7;
+    int voidBombRadius = 5;
     boolean voidReady = false;
+    
+    ItemStack frost;
 
     public Artificer(Main main, Player p, KitType type) {
         super(main, p, type);
@@ -37,7 +39,7 @@ public class Artificer extends Kit {
 
         // ability items
         inv.setItem(0, newItem(Material.RIB_ARMOR_TRIM_SMITHING_TEMPLATE, ChatColor.RED + "Flamethrower"));
-        ItemStack frost = new ItemStack(Material.TIPPED_ARROW);
+        frost = new ItemStack(Material.TIPPED_ARROW);
         PotionMeta meta = (PotionMeta) frost.getItemMeta();
         meta.setBasePotionData(new PotionData(PotionType.SLOWNESS));
         meta.setDisplayName(ChatColor.BLUE + "Frost Dagger");
@@ -96,7 +98,10 @@ public class Artificer extends Kit {
                                 canGiveVoid = true;
                             }
 
-                            le.setFireTicks(40);
+                            le.setFireTicks(le.getFireTicks() + 10);
+                            if (le.getFireTicks() >= 60) {
+                                le.setFireTicks(60);
+                            }
                         }
                     }
                 }
@@ -113,7 +118,14 @@ public class Artificer extends Kit {
     // Frost dagger: simple projectile, 5s cooldown
     public void useFrostDagger() {
         if (isOnCooldown("FrostDagger")) return;
-        setCooldown("FrostDagger", 7, Sound.BLOCK_POWDER_SNOW_BREAK, () -> {});
+        setCooldown("FrostDagger", 7, Sound.BLOCK_POWDER_SNOW_BREAK, () -> {
+            p.getInventory().setItem(1, frost);
+        });
+
+        p.getWorld().playSound(p.getLocation(),Sound.BLOCK_GLASS_BREAK,1.0f,1.6f);
+
+        p.getInventory().setItem(1,newItem(Material.ARROW,ChatColor.GRAY + "Spent Dagger..."));
+
         SpectralArrow arrow = p.launchProjectile(SpectralArrow.class);
         arrow.setShooter(p);
         arrow.setVelocity(p.getLocation().getDirection().multiply(1.5));
@@ -324,7 +336,7 @@ public class Artificer extends Kit {
         for (int x = X - radius; x <= X + radius; x++) {
             for (int y = Y - radius; y <= Y + radius; y++) {
                 for (int z = Z - radius; z <= Z + radius; z++) {
-                    if ((X - x) * (X - x) + (Y - y) * (Y - y) + (Z - z) * (Z - z) <= radiusSquared) {
+                    if ((X - x) * (X - x) + (Y - y) * (Y - y) + (Z - z) * (Z - z) < radiusSquared) {
                         Location block = new Location(world, x, y, z);
                         blocks.add(block);
                     }

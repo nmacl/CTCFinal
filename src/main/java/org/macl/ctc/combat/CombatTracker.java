@@ -2,10 +2,12 @@ package org.macl.ctc.combat;
 
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.damage.DamageSource;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.macl.ctc.Main;
+import org.macl.ctc.kits.Kit;
 
 import javax.annotation.Nullable;
 import java.util.ArrayDeque;
@@ -43,10 +45,14 @@ public class CombatTracker {
             entry("flamethrower", "%killer% roasted %victim% with a flamethrower"),
             entry("void bomb", "%killer% dropped a void nuke on %victim% "),
             entry("cod sniper", "%killer% sniped %victim% with a fish"),
-            entry("Fireball", "%victim% ate a fireball from %killer%"),
+            entry("backblast","%victim% tasted %killer%'s rocket fuel"),
+            entry("snowSlam","%victim% was smushed by %killer%'s Snow Slam"),
+            entry("Fireball", "%victim% ate a shotgun slug from %killer%"),
+            entry("Nuke", "%victim% was blasted into next week by %killer%"),
+            entry("napalm", "%killer% turned %victim% into cinders"),
             entry("Shulker Bullet", "%killer%'s pepper'd %victim% in the face"),
             entry("Snowball", "%killer% pummeled %victim% with snowballs"),
-            entry("Spectral Arrow", "%victim% got frostbite from %killer%'s frozen arrow"),
+            entry("Spectral Arrow", "%victim% got frostbite from %killer%'s frost dagger"),
             entry("Sword", "%victim% got slashed by %killer%"),
             entry("Shovel", "%killer% dug up %victim%"),
             entry("Hoe", "%killer% poisoned %victim% with a hoe")
@@ -89,10 +95,17 @@ public class CombatTracker {
         if (newHealth <= 0) {
             victim.setHealth(0);   // This will fire PlayerDeathEvent
         } else {
+            victim.damage(0.01); // Hopefully makes the victim flash red when damaged
             victim.setHealth(newHealth);
+
+            Kit k = main.kit.kits.get(victim.getUniqueId());
+           if (k != null) {
+               k.procHungerDamage();
+           }
+
         }
 
-        victim.setHealth(newHealth);
+//        victim.setHealth(newHealth);
     }
 
     /** Call from PlayerDeathEvent listener. */

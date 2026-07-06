@@ -150,7 +150,7 @@
                             <target>
                                 <echo message="Copying remapped JAR to SERVER23 plugins folder..."/>
                                 <copy file="${project.build.directory}/${project.artifactId}-${project.version}-remapped.jar"
-                                      tofile="C:/Users/nmacl/OneDrive/Desktop/SERVER23/plugins/${project.artifactId}-${project.version}-remapped.jar"
+                                      tofile="D:\.MainFolders\Desktop\ctcv2\target\${project.artifactId}-${project.version}-remapped.jar"
                                       overwrite="true"
                                       verbose="true"/>
                                 <echo message="Successfully copied to SERVER23/plugins/"/>

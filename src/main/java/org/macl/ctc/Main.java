@@ -4,9 +4,6 @@ import com.maximde.hologramlib.HologramLib;
 import com.maximde.hologramlib.hologram.HologramManager;
 import com.maximde.hologramlib.hologram.TextHologram;
 import com.maximde.hologramlib.hologram.custom.LeaderboardHologram;
-import net.md_5.bungee.api.chat.ClickEvent;
-import net.md_5.bungee.api.chat.ComponentBuilder;
-import net.md_5.bungee.api.chat.HoverEvent;
 import org.bukkit.*;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -15,14 +12,11 @@ import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.*;
-import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
-import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
 import org.macl.ctc.combat.CombatTracker;
@@ -37,8 +31,6 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.*;
 
-import net.md_5.bungee.api.chat.TextComponent;
-
 public final class Main extends JavaPlugin implements CommandExecutor, Listener {
 
 
@@ -50,6 +42,7 @@ public final class Main extends JavaPlugin implements CommandExecutor, Listener 
     public KitManager kit;
     public StatsManager stats;
     private HologramManager hologramManager;
+    private File debugFile;
     private File statsFile;  // Store stats file path for Docker volume support
     public String prefix = ChatColor.GOLD + "[CTC] " + ChatColor.GRAY;
 
@@ -126,7 +119,6 @@ public final class Main extends JavaPlugin implements CommandExecutor, Listener 
         this.stats = new StatsManager();
         stats.loadAll(statsCfg);
 
-
         kit = new KitManager(this);
         worldManager = new WorldManager(this);
         game = new GameManager(this);
@@ -137,6 +129,7 @@ public final class Main extends JavaPlugin implements CommandExecutor, Listener 
         restricted.add(Material.REDSTONE_ORE);
         restricted.add(Material.BEDROCK);
         restricted.add(Material.BARRIER);
+
 
         new Interact(this);
         new Blocks(this);
@@ -155,14 +148,53 @@ public final class Main extends JavaPlugin implements CommandExecutor, Listener 
         registerEvents();
         getCommand("stats").setExecutor(new org.macl.ctc.commands.StatsCommand(this));
 
+        String debugPath = System.getenv("CTC_DEBUG_FILE");
+
+        if (debugPath != null && !debugPath.isEmpty()) {
+            debugFile = new File(debugPath);
+            getLogger().info("Using debug file from environment: " + debugPath);
+
+            // Ensure parent directories exist
+            File parentDir = debugFile.getParentFile();
+            if (parentDir != null && !parentDir.exists()) {
+                if (parentDir.mkdirs()) {
+                    getLogger().info("Created debug directory: " + parentDir.getAbsolutePath());
+                }
+            }
+        } else {
+            // Fallback to plugin data folder
+            debugFile = new File(getDataFolder(), "debug.yml");
+            getLogger().info("Using default debug file: " + debugFile.getAbsolutePath());
+        }
+
+        // 3) Create debug.yml if it doesn't exist
+        if (!debugFile.exists()) {
+            try (PrintWriter out = new PrintWriter(debugFile)) {
+                out.println("debug: 0");                // minimal valid YAML
+                getLogger().info("Created new debug file");
+            } catch (IOException e) {
+                getLogger().severe("Could not create debug.yml: " + e.getMessage());
+            }
+        }
+
+        // 4) Now safely load it, get copied, @macl
+        FileConfiguration debugCfg = YamlConfiguration.loadConfiguration(debugFile);
+
+        boolean startsGame = true;
+
+        if (debugCfg.getInt("debug") > 0) {
+            startsGame = false;
+        }
 
         // auto start game
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                game.start();
-            }
-        }.runTaskLater(this, 20L);
+        if (startsGame) {
+            new BukkitRunnable() {
+                @Override
+                public void run() {
+                    game.start();
+                }
+            }.runTaskLater(this, 20L);
+        }
 
     }
 
@@ -318,6 +350,27 @@ public final class Main extends JavaPlugin implements CommandExecutor, Listener 
                 return true;
             } else if(args[0].equalsIgnoreCase("holo")) {
                 spawnHeadDebugBoard(p);
+            } else if (args[0].equalsIgnoreCase("cooldown")) {
+
+                Kit k = (kit.kits.get(p.getUniqueId()));
+
+                if (k == null) {
+                    send(p, "No kit detected! This command requires a kit to use (for now)", ChatColor.DARK_AQUA);
+                } else if (args.length < 2) {
+                    send(p, "Usage: /ctc cooldown <default|seconds|precise>", ChatColor.RED);
+                } else if (args[1].equalsIgnoreCase("default")) {
+                    k.cooldownDisplayType = 0;
+                    send(p, "Cooldowns will now be displayed in dots and lines!", ChatColor.RED);
+                } else if (args[1].equalsIgnoreCase("seconds")) {
+                    k.cooldownDisplayType = 1;
+                    send(p, "Cooldowns will now be displayed in seconds!", ChatColor.BLUE);
+                } else if (args[1].equalsIgnoreCase("precise")) {
+                    k.cooldownDisplayType = 2;
+                    send(p, "Cooldowns will now be precise seconds!", ChatColor.AQUA);
+                } else {
+                    send(p, "Unknown cooldown type: " + args[1] + ". Use <default|seconds|precise>", ChatColor.RED);
+                }
+                return true;
             }
         }
 
@@ -334,45 +387,41 @@ public final class Main extends JavaPlugin implements CommandExecutor, Listener 
             boolean fire,
             boolean breaksBlocks,
             boolean damagesAllies,
-            String ability
+            String ability,
+            float falloff
     ) {
-        // 1) Clone the origin so we don't shift 'l' itself
+
+        if (falloff < 0.0f) falloff = 0.0f; else if (falloff > 1.0f) falloff = 1.0f;
+
         Location center = l.clone().add(0, 1, 0);
         World world = center.getWorld();
 
-        // 2) Spawn the visual/ambient explosion
-        world.createExplosion(center, 2f, fire, breaksBlocks);
+        float power = (maxDistance /3f);
+        if (power < 2.0) power = 2.0F;
+
+        world.createExplosion(center, power + ((float) maxDamage / 20), fire, breaksBlocks);
+        world.spawnParticle(Particle.FLASH,center,1,null);
+        world.spawnParticle(Particle.GUST_EMITTER,center,1,null);
         Bukkit.broadcastMessage("[DEBUG] Explosion at " + center);
 
-        // 3) Prepare ray-trace heights
         final int numberOfRays = 6;
         double[] offsets = {0, 1, 2, 3, 4, 5};
 
-        // 4) Loop through nearby entities only once
         for (Entity e : world.getNearbyEntities(center, maxDistance, maxDistance, maxDistance)) {
             if (!(e instanceof Player)) continue;
             Player target = (Player) e;
 
-            // 4a) Never hit yourself
-            if (target.getUniqueId().equals(p.getUniqueId())) {
-                Bukkit.broadcastMessage("[DEBUG] Skipping self");
-                continue;
-            }
-
-            // 4b) Skip same-team if we're not supposed to damage allies
             if (!damagesAllies && game.sameTeam(p.getUniqueId(), target.getUniqueId())) {
                 Bukkit.broadcastMessage("[DEBUG] Skipping ally: " + target.getName());
                 continue;
             }
 
-            // 4c) Distance check
             double distance = center.distance(target.getLocation());
             if (distance > maxDistance) {
                 Bukkit.broadcastMessage("[DEBUG] Out of range: " + target.getName() + " @ " + String.format("%.2f", distance));
                 continue;
             }
 
-            // 5) Count how many unobstructed rays hit
             int raysHit = 0;
             for (double offset : offsets) {
                 Location start = center.clone().add(0, offset, 0);
@@ -390,20 +439,23 @@ public final class Main extends JavaPlugin implements CommandExecutor, Listener 
             }
 
             Bukkit.broadcastMessage("[DEBUG] Rays hit on " + target.getName() + ": " + raysHit + "/" + numberOfRays);
-
             if (raysHit == 0) {
                 Bukkit.broadcastMessage("[DEBUG] " + target.getName() + " is fully protected by obstacles.");
                 continue;
             }
 
-            // 6) If any rays got through, apply proportional damage
+            double calcFalloff = ((1 - ((distance / maxDistance) * falloff) ));
+
+            if (calcFalloff < 0.0f) calcFalloff = 0.0f; else if (calcFalloff > 1.0f) calcFalloff = 1.0f;
+
             double damageFactor = (double) raysHit / numberOfRays;
-            double damage = maxDamage * (1 - (distance / maxDistance)) * damageFactor;
+            double damage = maxDamage * calcFalloff * damageFactor;
             Bukkit.broadcastMessage("[DEBUG] Calculated damage for " + target.getName()
                     + ": base=" + maxDamage
                     + ", dist=" + String.format("%.2f", distance)
                     + ", factor=" + String.format("%.2f", damageFactor)
-                    + " => damage=" + String.format("%.2f", damage));
+                    + " => damage=" + String.format("%.2f", damage)
+                    + " fallof" + String.format("%.2f",calcFalloff));
             double newHealth = target.getHealth() - damage;
 
             combatTracker.setHealth(target, newHealth, p, ability);
@@ -411,6 +463,20 @@ public final class Main extends JavaPlugin implements CommandExecutor, Listener 
         }
 
     }
+
+    public void fakeExplode(
+            Player p,
+            Location l,
+            int maxDamage,
+            int maxDistance,
+            boolean fire,
+            boolean breaksBlocks,
+            boolean damagesAllies,
+            String ability
+    ) {
+        fakeExplode(p,l,maxDamage,maxDistance,fire,breaksBlocks,damagesAllies,ability,1.0f);
+        }
+
 
 
     public ItemStack coreCrush() {

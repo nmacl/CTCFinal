@@ -16,8 +16,10 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.RayTraceResult;
+import org.bukkit.util.Vector;
 import org.macl.ctc.Main;
 
+import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -28,6 +30,9 @@ public class Kit implements Listener {
     KitType type;
     Player p;
     PlayerInventory e;
+
+    public Vector realVelocity;
+    public int cooldownDisplayType = 0; //turn into enum later
 
     public Material wool = Material.WHITE_WOOL;
     private HashMap<String, Cooldown> cooldowns = new HashMap<>();
@@ -81,6 +86,7 @@ public class Kit implements Listener {
     public void setHearts(double d) {
         AttributeInstance playerAttribute = p.getAttribute(Attribute.GENERIC_MAX_HEALTH);
         playerAttribute.setBaseValue(d);
+        p.setHealth(d);
     }
 
     public Kit(Main main, Player p, KitType type) {
@@ -106,21 +112,149 @@ public class Kit implements Listener {
         }
         AttributeInstance playerAttribute = p.getAttribute(Attribute.GENERIC_MAX_HEALTH);
         playerAttribute.setBaseValue(20);
+        AttributeInstance armorAttribute = p.getAttribute(Attribute.GENERIC_ARMOR);
+        armorAttribute.setBaseValue(-30);
+
+        p.setUnsaturatedRegenRate(99999999);
+        p.setSaturatedRegenRate(15); // out of combat healing
+        hungerProcess = new HungerRegenProcess();
+        runTaskTimer(hungerProcess,0,1L);
     }
 
-    private String getProgressIndicator(double progress) {
+    public final HungerRegenProcess hungerProcess;
+
+    public class HungerRegenProcess extends BukkitRunnable {
+
+        boolean hidden = true; //Displays the Combat Timer as hunger if false. Could probably become a setting in the far far future
+        int hiddenHunger = 20;
+
+        int hungerTarget = 20;
+        int onDamageTarget = 7;
+        int hungerRegainBuffer = 0; //After taking damage, the buffer will count down before being able to tick the combat interval.
+        int hungerRegainInterval = 20; //Combat period, it takes (Interval*(20 - onDamageTarget) in ticks) to leave combat after taking damage
+        int currentRegainInterval = 20; // Additionally, every interval regains 0.5 HP to the player
+
+        public void run() {
+            if (getHunger() != hungerTarget) {
+                if (getHunger() < hungerTarget) {
+                    setHunger(getHunger() + 1);
+
+                } else if (getHunger() > hungerTarget) {
+                    setHunger(getHunger() - 1);
+                    currentRegainInterval++;
+                }
+            }
+
+            if (hungerTarget < 20) {
+
+                if (hungerRegainBuffer > 0) {
+                    hungerRegainBuffer--;
+                } else if (currentRegainInterval > 0) {
+                 currentRegainInterval--;
+                } else {
+                    currentRegainInterval = hungerRegainInterval;
+                    hungerTarget++;
+                    if (p.getHealth() != p.getAttribute(Attribute.GENERIC_MAX_HEALTH).getValue()) {
+                        p.addPotionEffect(new PotionEffect(PotionEffectType.HEAL, 1, 123));
+                    }
+                }
+
+            } else {
+                p.setSaturation(99999f);
+            }
+
+
+        }
+
+        public void setHunger(int hungy) {
+            if (!hidden) {
+                p.setFoodLevel(hungy);
+            } else {
+                hiddenHunger = hungy;
+            }
+        }
+
+        public int getHunger() {
+            if (!hidden) {
+                return p.getFoodLevel();
+            } else {
+                return hiddenHunger;
+            }
+        }
+
+        public void onDamage() {
+            hungerTarget = onDamageTarget;
+            hungerRegainBuffer = 30;
+            if (p.getSaturation() > 20) {
+                p.setSaturation(0);
+            }
+        }
+
+    }
+
+    public void procHungerDamage() {
+        if (hungerProcess != null) {
+            hungerProcess.onDamage();
+        }
+    }
+
+    public void setHungerOnHit(int hungy) {
+        if (hungerProcess != null) {
+            hungerProcess.onDamageTarget = hungy;
+        }
+    }
+
+    public Vector getRealVelocity() {
+        Vector c = realVelocity.clone();
+        return c;
+    }
+
+    public static String getProgressIndicator(double progress,int stages,ChatColor full,ChatColor empty) {
         StringBuilder sb = new StringBuilder();
-        int stages = 10;
-        int currentStage = (int) (progress * stages);
+        int currentStage = (int) Math.ceil(progress * stages);
 
         for (int i = 0; i < stages; i++) {
             if (i < currentStage) {
-                sb.append(ChatColor.GREEN).append("|");
+                sb.append(full).append("|");
             } else {
-                sb.append(ChatColor.RED).append("|");
+                sb.append(empty).append("|");
             }
         }
         return sb.toString();
+    }
+
+    public static String createProgressTime(double time,double originalTime,boolean precise,boolean bold) {
+        String s = "";
+        if (!precise) {
+            time = Math.ceil(time);
+            originalTime = Math.ceil(originalTime);
+        }
+        double progress = (time / originalTime);
+        ChatColor color;
+
+        if (progress > 0.66) {
+            color = ChatColor.RED;
+        } else if (progress > 0.33) {
+            color = ChatColor.YELLOW;
+        } else {
+            color = ChatColor.GREEN;
+        }
+
+        if (precise) {
+            s = String.format("%.1f", time);
+        } else {
+            s = String.format("%.0f", time);
+        }
+
+        StringBuilder sb = new StringBuilder();
+
+        if (bold) {
+            s = ("" + color +""+ ChatColor.BOLD +""+ ChatColor.ITALIC + s);
+        } else {
+            s = ("" + color +""+ ChatColor.ITALIC + s);
+        }
+
+        return s;
     }
 
     /**
@@ -171,14 +305,15 @@ public class Kit implements Listener {
         private boolean active;
         private int originalTime;
         private String abilityName;
-        private int timeLeft;  // Declare timeLeft as an instance variable
+        private int timeLeft;
+        private int bufferOut = 80;// Declare timeLeft as an instance variable
 
         public Cooldown(Kit kit, Player player, String abilityName, int seconds, Sound endSound, Runnable onComplete) {
             this.player = player;
             this.abilityName = abilityName;
-            this.originalTime = seconds;
+            this.originalTime = seconds * 20;
             this.active = true;
-            this.timeLeft = seconds;
+            this.timeLeft = seconds * 20;
 
             task = new BukkitRunnable() {
                 public void run() {
@@ -187,28 +322,44 @@ public class Kit implements Listener {
                         return;
                     }
                     if (timeLeft <= 0) {
-                        onComplete.run();
-                        player.playSound(player.getLocation(), endSound, 1, 1);
-                        active = false;
-                        this.cancel();
+                        if (active) {
+                            onComplete.run();
+                            player.playSound(player.getLocation(), endSound, 1, 1);
+                            active = false;
+                        } else if (bufferOut > 0) {
+                            bufferOut--;
+                        } else {
+                            this.cancel();
+                        };
                     } else {
                         timeLeft--;  // Update timeLeft here
                     }
                     kit.updateCooldowns();  // Notify the Kit to update the action bar
                 }
-            }.runTaskTimer(main, 0L, 20L);  // Make sure kit can provide access to main
+            }.runTaskTimer(main, 0L, 1L);  // Make sure kit can provide access to main
             registerTask(task);
         }
 
         public String getProgressIndicator() {
             double progress = (double) (originalTime - timeLeft) / originalTime;
+            switch (cooldownDisplayType) {
+                case 0 -> {
+                    return createProgressDots(progress);
+                }
+                case 1 -> {
+                    return createProgressTime(((double) timeLeft / 20),((double) originalTime / 20),false,false);
+                }
+                case 2 -> {
+                    return createProgressTime(((double) timeLeft / 20),((double) originalTime / 20),true,false);
+                }
+            }
             return createProgressDots(progress);
         }
 
         private String createProgressDots(double progress) {
             int stages = 9; // Total number of stages for detailed progression
             int currentStage = (int) (progress * stages);
-            int[] thresholds = {1, 3, 5, 6, 7, 8}; // Thresholds for changing dot colors
+            int[] thresholds = {1, 3, 5, 6, 7, 9}; // Thresholds for changing dot colors
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < 3; i++) {
                 if (currentStage >= thresholds[i + 3]) {
@@ -275,8 +426,8 @@ public class Kit implements Listener {
             this.item = item;
             this.maxAmt = maxAmt;
             this.slot = slot;
-            this.originalTime = seconds;
-            this.timeLeft = seconds;
+            this.originalTime = seconds * 20;
+            this.timeLeft = seconds * 20;
             this.active = true;
 
             task = new BukkitRunnable() {
@@ -303,7 +454,7 @@ public class Kit implements Listener {
                         timeLeft = originalTime;
                     }
                 }
-            }.runTaskTimer(kit.main, 0L, 20L);
+            }.runTaskTimer(kit.main, 0L, 1L);
             registerTask(task);
         }
 
@@ -318,6 +469,23 @@ public class Kit implements Listener {
         }
 
         public String getProgressIndicator() {
+
+            switch (cooldownDisplayType) {
+                case 0 -> {
+                    return getProgressIndicator(ChatColor.GREEN,ChatColor.RED);
+                }
+                case 1 -> {
+                    return createProgressTime(((double) timeLeft / 20),((double) originalTime / 20),false,true);
+                }
+                case 2 -> {
+                    return createProgressTime(((double) timeLeft / 20),((double) originalTime / 20),true,true);
+                }
+            }
+
+            return getProgressIndicator(ChatColor.GREEN,ChatColor.RED);
+        }
+
+        public String getProgressIndicator(ChatColor full, ChatColor empty) {
             if (getCurrentItemCount() >= maxAmt) {
                 return ""; // No indicator if at max amount
             }
@@ -384,13 +552,24 @@ public class Kit implements Listener {
         return item;
     }
 
-    public void giveWool() {
+    public void onWoolOut() {
+        if (isOnCooldown("wool")) return;
+        setCooldown("wool",5,Sound.BLOCK_WOOL_PLACE, () ->{
+            giveWool(8);
+        });
+    }
+
+    public void giveWool(int amount) {
         Material wool = Material.WHITE_WOOL;
         if(main.game.redHas(p))
             wool = Material.RED_WOOL;
         if(main.game.blueHas(p))
             wool = Material.BLUE_WOOL;
-        p.getInventory().addItem(new ItemStack(wool, 64));
+        p.getInventory().addItem(new ItemStack(wool, amount));
+    }
+
+    public void giveWool() {
+        giveWool(64);
     }
 
     public void playExp(float level) {
